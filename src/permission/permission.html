@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Tab Audio Router — Unlock Device Labels</title>
+    <style>
+      body {
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+        max-width: 640px;
+        margin: 40px auto;
+        padding: 0 16px;
+        line-height: 1.45;
+      }
+      pre {
+        background: #111;
+        color: #d6ffd6;
+        padding: 12px;
+        border-radius: 6px;
+        overflow: auto;
+        white-space: pre-wrap;
+      }
+      button {
+        padding: 8px 14px;
+        margin-right: 8px;
+        margin-bottom: 8px;
+      }
+      .ok { color: #1e5b32; }
+      .err { color: #a22; }
+    </style>
+  </head>
+  <body>
+    <h1>Unlock audio device labels</h1>
+    <p>
+      Chrome hides <code>MediaDeviceInfo.label</code> values until this extension origin
+      (<code>chrome-extension://…</code>) has been granted media permission.
+      Offscreen documents and popups often cannot show the permission prompt.
+    </p>
+    <p>
+      Click the button below, allow microphone access when prompted, then return to the
+      extension popup and press <strong>Refresh Devices</strong>.
+    </p>
+    <p>
+      We stop the mic track immediately — this PoC does not record your microphone.
+      Granting mic access is only used as Chrome’s permission gate to expose output device labels
+      (and to permit non-default <code>setSinkId</code> targets associated with that permission group).
+    </p>
+    <button id="grant" type="button">Grant mic permission (unlock labels)</button>
+    <button id="selectOutput" type="button">Try selectAudioOutput()</button>
+    <button id="enumerate" type="button">Enumerate now</button>
+    <p id="status"></p>
+    <pre id="out"></pre>
+    <script type="module" src="./permission.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Tab Audio Router</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Tab Audio Router</h1>
+
+      <section id="setupView" class="view" hidden>
+        <p class="setup-title">Before you start</p>
+        <p class="setup-copy">Allow access to audio output devices.</p>
+        <button id="grantPermission" type="button">Grant Permission</button>
+        <p id="setupHint" class="hint" hidden></p>
+      </section>
+
+      <section id="routeView" class="view" hidden>
+        <label class="field-label" for="deviceSelect">Send audio to</label>
+        <select id="deviceSelect"></select>
+        <p id="errorText" class="error" hidden></p>
+      </section>
+
+      <section id="blockedView" class="view" hidden>
+        <p class="hint">This page can’t be routed. Open a normal website tab and try again.</p>
+      </section>
+    </main>
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>

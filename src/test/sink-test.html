@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Tab Audio Router — AudioContext.setSinkId Test</title>
+    <style>
+      body {
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+        max-width: 720px;
+        margin: 40px auto;
+        padding: 0 16px;
+        line-height: 1.45;
+      }
+      button, select {
+        margin: 4px 8px 4px 0;
+        padding: 8px 12px;
+      }
+      pre {
+        background: #111;
+        color: #d6ffd6;
+        padding: 12px;
+        border-radius: 6px;
+        white-space: pre-wrap;
+      }
+      .ok { color: #1e5b32; font-weight: 600; }
+      .err { color: #a22; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>Phase 2 — AudioContext.setSinkId experiment</h1>
+    <p>
+      This page verifies whether Chrome can route a Web Audio <code>AudioContext</code>
+      to a selected macOS output device <em>without</em> changing the system default output.
+    </p>
+    <p>
+      It does <strong>not</strong> capture a tab. It only plays a generated test tone.
+    </p>
+
+    <ol>
+      <li>Optionally unlock labels via the Permission Helper first.</li>
+      <li>Refresh devices.</li>
+      <li>Select an output device.</li>
+      <li>Play test tone — listen on the physical device.</li>
+    </ol>
+
+    <div>
+      <button id="refresh" type="button">Refresh Devices</button>
+      <button id="unlock" type="button">Open Permission Helper</button>
+    </div>
+
+    <label>
+      Output device
+      <select id="deviceSelect"></select>
+    </label>
+
+    <div>
+      <button id="play" type="button">Play test tone (2s)</button>
+      <button id="stop" type="button">Stop</button>
+    </div>
+
+    <p id="result"></p>
+    <pre id="log"></pre>
+
+    <script type="module" src="./sink-test.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "tab-audio-router",
+  "version": "0.1.0",
+  "description": "Proof-of-concept Chrome MV3 extension: route tab audio to different output devices on macOS",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3"
+  }
+}
