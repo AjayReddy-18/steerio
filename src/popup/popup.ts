@@ -340,7 +340,7 @@ grantBtn.addEventListener('click', async () => {
     //    auto-starts getUserMedia (no second button). Prefer window.open so we can
     //    also invoke getUserMedia on the child while this click’s user gesture is alive.
     const helperUrl = chrome.runtime.getURL('permission.html?auto=1');
-    const helper = window.open(helperUrl, 'tar-device-access', 'popup=yes,width=420,height=260');
+    const helper = window.open(helperUrl, 'steerio-device-access', 'popup=yes,width=420,height=260');
 
     if (helper) {
       setupHint.hidden = false;
@@ -367,14 +367,14 @@ grantBtn.addEventListener('click', async () => {
         return;
       }
 
-      setupHint.textContent = 'Finish the Chrome prompt if it’s open, then open Tab Audio Router again.';
+      setupHint.textContent = 'Finish the Chrome prompt if it’s open, then open steerio again.';
       return;
     }
 
     // 4) Popup blocked window.open — ask the service worker to open an auto helper window
     await send({ type: 'OPEN_PERMISSION_PAGE', target: 'background', auto: true });
     setupHint.hidden = false;
-    setupHint.textContent = 'Complete the Chrome permission prompt, then open Tab Audio Router again.';
+    setupHint.textContent = 'Complete the Chrome permission prompt, then open steerio again.';
   } catch (err) {
     const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
     log.error('Allow flow failed:', detail);

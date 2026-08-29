@@ -3,8 +3,8 @@ import { log } from '../shared/logger.js';
 
 declare global {
   interface Window {
-    __TAR_AUTO__?: boolean;
-    __TAR_UNLOCK__?: Promise<{ ok: boolean; skipped?: boolean; error?: string }>;
+    __STEERIO_AUTO__?: boolean;
+    __STEERIO_UNLOCK__?: Promise<{ ok: boolean; skipped?: boolean; error?: string }>;
   }
 }
 
@@ -55,12 +55,10 @@ async function finishSuccess(): Promise<void> {
   setStatus('Done — you can close this tab.');
   spinnerEl.hidden = true;
 
-  // Auto-close when launched from popup Allow flow
-  if (window.__TAR_AUTO__) {
+  if (window.__STEERIO_AUTO__) {
     window.setTimeout(() => {
       window.close();
-      // If Chrome blocks window.close(), leave the short success message visible
-      setStatus('Access granted. Return to Tab Audio Router.');
+      setStatus('Access granted. Return to steerio.');
     }, 350);
   }
 }
@@ -71,29 +69,28 @@ async function finishFailure(error: string): Promise<void> {
   setStatus('Couldn’t finish automatically.');
   setError(error);
 
-  await chrome.runtime.sendMessage({
-    type: 'PERMISSION_FLOW_RESULT',
-    target: 'background',
-    ok: false,
-    error,
-  }).catch(() => undefined);
+  await chrome.runtime
+    .sendMessage({
+      type: 'PERMISSION_FLOW_RESULT',
+      target: 'background',
+      ok: false,
+      error,
+    })
+    .catch(() => undefined);
 
-  // Last resort: one more immediate attempt (still no extra button in the happy path).
-  // If Chrome blocked the cold-load request, a same-tick retry rarely helps; keep UI honest.
-  setStatus('Open Tab Audio Router again and click Allow.');
+  setStatus('Open steerio again and click Allow.');
 }
 
 async function run(): Promise<void> {
-  const auto = window.__TAR_AUTO__ === true;
+  const auto = window.__STEERIO_AUTO__ === true;
   log.info('Permission helper loaded', { auto });
 
   if (!auto) {
-    // Manual/debug open: still auto-attempt once so there is never a required second button
     setStatus('Requesting audio device access…');
   }
 
   type UnlockResult = { ok: boolean; skipped?: boolean; error?: string };
-  const result: UnlockResult = await (window.__TAR_UNLOCK__ ??
+  const result: UnlockResult = await (window.__STEERIO_UNLOCK__ ??
     Promise.resolve({ ok: false, skipped: true, error: 'Unlock did not start' }));
 
   if (result.ok) {
@@ -102,7 +99,6 @@ async function run(): Promise<void> {
   }
 
   if (result.skipped) {
-    // Non-auto open without prior unlock — start now
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((t) => t.stop());

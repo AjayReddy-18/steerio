@@ -1,4 +1,4 @@
-const PREFIX = '[TAB-AUDIO]';
+const PREFIX = '[STEERIO]';
 
 function fmt(parts: unknown[]): string {
   return parts

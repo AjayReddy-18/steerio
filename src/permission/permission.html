@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>Tab Audio Router</title>
+    <title>steerio</title>
     <style>
       * { box-sizing: border-box; }
       body {
@@ -40,7 +40,7 @@
         height: 22px;
         margin: 16px auto 0;
         border: 2px solid #d2d2d7;
-        border-top-color: #0071e3;
+        border-top-color: #0B6E4F;
         border-radius: 50%;
         animation: spin 0.8s linear infinite;
       }
@@ -49,23 +49,16 @@
   </head>
   <body>
     <div class="card">
-      <h1>Tab Audio Router</h1>
+      <h1>steerio</h1>
       <p id="status">Requesting audio device access…</p>
       <p id="error" class="err" hidden></p>
       <div id="spinner" class="spinner" aria-hidden="true"></div>
     </div>
-    <!--
-      Inline bootstrap: when opened with ?auto=1 from the popup Allow click,
-      start the permission request immediately — no second button.
-      Module script continues messaging / cleanup.
-    -->
     <script>
-      window.__TAR_AUTO__ = new URLSearchParams(location.search).get('auto') === '1';
-      window.__TAR_UNLOCK__ = (async function () {
-        if (!window.__TAR_AUTO__) return { ok: false, skipped: true };
+      window.__STEERIO_AUTO__ = new URLSearchParams(location.search).get('auto') === '1';
+      window.__STEERIO_UNLOCK__ = (async function () {
+        if (!window.__STEERIO_AUTO__) return { ok: false, skipped: true };
         try {
-          // Auto-request: no second button. Mic unlock exposes labeled audiooutput devices
-          // for setSinkId (Chrome’s practical gate for full device lists).
           const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
           stream.getTracks().forEach(function (t) { t.stop(); });
           return { ok: true };

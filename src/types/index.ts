@@ -1,4 +1,4 @@
-/** Shared domain types for Tab Audio Router PoC */
+/** Shared domain types for steerio */
 
 export interface AudioDevice {
   deviceId: string;

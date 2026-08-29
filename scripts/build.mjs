@@ -1,5 +1,5 @@
 import * as esbuild from 'esbuild';
-import { cpSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,12 +40,14 @@ function copyStatic() {
   }
 
   mkdirSync(join(dist, 'icons'), { recursive: true });
-  const png1x1 = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
-    'base64',
-  );
   for (const size of [16, 48, 128]) {
-    writeFileSync(join(dist, 'icons', `icon${size}.png`), png1x1);
+    const src = join(root, 'icons', `icon${size}.png`);
+    const dest = join(dist, 'icons', `icon${size}.png`);
+    if (existsSync(src)) {
+      cpSync(src, dest);
+    } else {
+      throw new Error(`Missing ${src}. Run: npm run icons`);
+    }
   }
 }
 
@@ -71,7 +73,6 @@ if (watch) {
     builds.map((b) => esbuild.context({ ...shared, ...b })),
   );
   await Promise.all(contexts.map((c) => c.watch()));
-  // Re-copy static on rebuild is not hooked; restart watch after HTML edits
   console.log('Watching JS bundles… (re-run build after HTML/CSS/manifest changes)');
 } else {
   await buildOnce();
