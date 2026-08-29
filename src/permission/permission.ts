@@ -1,4 +1,5 @@
 import { enumerateAudioOutputs, isSetSinkIdSupported } from '../devices/enumerate.js';
+import { unlockDeviceAccess } from '../devices/access.js';
 import { log } from '../shared/logger.js';
 
 const statusEl = document.getElementById('status')!;
@@ -33,9 +34,10 @@ async function showDevices(): Promise<void> {
 document.getElementById('grant')!.addEventListener('click', async () => {
   try {
     setStatus('Requesting getUserMedia({ audio: true })…');
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    for (const track of stream.getTracks()) track.stop();
-    log.info('Microphone permission granted; tracks stopped');
+    await unlockDeviceAccess();
+    // Persist extension-level ready + unlock offscreen for all future popups/tabs
+    await chrome.runtime.sendMessage({ type: 'MARK_DEVICE_ACCESS_READY', target: 'background' });
+    log.info('Microphone permission granted; extension deviceAccessReady marked');
     setStatus('Microphone permission granted (tracks stopped). Enumerating…', true);
     await showDevices();
   } catch (err) {
@@ -53,6 +55,7 @@ document.getElementById('selectOutput')!.addEventListener('click', async () => {
     }
     const device = await navigator.mediaDevices.selectAudioOutput();
     log.info('selectAudioOutput chose', device);
+    await chrome.runtime.sendMessage({ type: 'MARK_DEVICE_ACCESS_READY', target: 'background' });
     setStatus(`Selected output: ${device.label || device.deviceId}`, true);
     await showDevices();
   } catch (err) {

@@ -1,6 +1,11 @@
 import type { AudioDevice, RoutingPreferences, TabAudioSessionView } from '../types/index.js';
 import { preferredDeviceForUrl } from '../storage/routing-prefs.js';
 import { deviceStillAvailable } from '../devices/enumerate.js';
+import {
+  devicesHaveUsableLabels,
+  queryMicrophonePermission,
+  unlockDeviceAccess,
+} from '../devices/access.js';
 import { log } from '../shared/logger.js';
 
 interface StatePayload {
@@ -8,6 +13,7 @@ interface StatePayload {
   sessions: TabAudioSessionView[];
   prefs: RoutingPreferences;
   labelsLikelyLocked: boolean;
+  deviceAccessReady: boolean;
 }
 
 const UNAVAILABLE_VALUE = '__unavailable__';
@@ -55,9 +61,24 @@ function isCapturableTab(tab: chrome.tabs.Tab | null | undefined): tab is chrome
   );
 }
 
-function permissionsReady(state: Pick<StatePayload, 'devices' | 'labelsLikelyLocked'>): boolean {
-  if (state.labelsLikelyLocked) return false;
-  return state.devices.length > 0 && state.devices.some((d) => !d.labelUnavailable);
+/**
+ * Extension-level readiness — NOT per-tab.
+ * Browser mic permission + labeled devices are the source of truth.
+ * Stored deviceAccessReady is only a UX hint and cannot override a real revoke.
+ */
+async function isDeviceAccessReady(state: StatePayload): Promise<boolean> {
+  const mic = await queryMicrophonePermission();
+  if (mic === 'granted') {
+    return true;
+  }
+  if (mic === 'denied') {
+    return false;
+  }
+  // prompt / unknown — trust live enumeration, then stored flag only if labels exist
+  if (!state.labelsLikelyLocked && devicesHaveUsableLabels(state.devices)) {
+    return true;
+  }
+  return false;
 }
 
 function sessionForActiveTab(): TabAudioSessionView | undefined {
@@ -74,6 +95,12 @@ function showView(which: 'setup' | 'route' | 'blocked'): void {
 function toOutputDeviceId(selectValue: string): string {
   if (selectValue === DEFAULT_VALUE) return '';
   return selectValue;
+}
+
+function applyState(state: StatePayload): void {
+  devices = state.devices ?? [];
+  prefs = state.prefs ?? {};
+  sessions = new Map((state.sessions ?? []).map((s) => [s.tabId, s]));
 }
 
 function populateDeviceSelect(): void {
@@ -141,36 +168,51 @@ function populateDeviceSelect(): void {
   lastKnownValue = deviceSelect.value;
 }
 
-async function refreshState(): Promise<StatePayload> {
-  const state = await send<StatePayload>({ type: 'REFRESH_DEVICES', target: 'background' });
-  devices = state.devices ?? [];
-  prefs = state.prefs ?? {};
-  sessions = new Map((state.sessions ?? []).map((s) => [s.tabId, s]));
-  return state;
-}
-
 async function loadActiveTab(): Promise<void> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   activeTab = tab ?? null;
 }
 
+async function fetchState(ensureAccess: boolean): Promise<StatePayload> {
+  const type = ensureAccess ? 'ENSURE_DEVICE_ACCESS' : 'REFRESH_DEVICES';
+  const state = await send<StatePayload>({ type, target: 'background' });
+  applyState(state);
+  return state;
+}
+
+async function showRouteUi(): Promise<void> {
+  showView('route');
+  showError(null);
+  populateDeviceSelect();
+}
+
 async function render(): Promise<void> {
   await loadActiveTab();
-  const state = await refreshState();
 
   if (!isCapturableTab(activeTab)) {
     showView('blocked');
     return;
   }
 
-  if (!permissionsReady(state)) {
-    showView('setup');
+  // Prefer silent ensure when we may already be granted (unlocks offscreen without prompting)
+  const mic = await queryMicrophonePermission();
+  let state = await fetchState(mic === 'granted' || mic === 'unknown');
+
+  if (await isDeviceAccessReady(state)) {
+    // If labels still empty in offscreen cache, force unlock once — never show setup
+    if (state.labelsLikelyLocked || !devicesHaveUsableLabels(state.devices)) {
+      state = await fetchState(true);
+    }
+    // Persist extension-level ready for next popup opens
+    if (!state.deviceAccessReady) {
+      await send({ type: 'MARK_DEVICE_ACCESS_READY', target: 'background' });
+      state = await fetchState(false);
+    }
+    await showRouteUi();
     return;
   }
 
-  showView('route');
-  showError(null);
-  populateDeviceSelect();
+  showView('setup');
 }
 
 async function routeToDevice(selectValue: string): Promise<void> {
@@ -182,7 +224,6 @@ async function routeToDevice(selectValue: string): Promise<void> {
   const tabId = activeTab.id;
   const outputDeviceId = toOutputDeviceId(selectValue);
   const session = sessionForActiveTab();
-  // Reuse the live MediaStream when possible; only recapture when there is no active pipeline
   const hasLiveSession =
     Boolean(session) &&
     (session!.status === 'routing' ||
@@ -236,9 +277,7 @@ async function routeToDevice(selectValue: string): Promise<void> {
     }
 
     const state = await send<StatePayload>({ type: 'GET_STATE', target: 'background' });
-    devices = state.devices ?? [];
-    prefs = state.prefs ?? {};
-    sessions = new Map((state.sessions ?? []).map((s) => [s.tabId, s]));
+    applyState(state);
     populateDeviceSelect();
   } catch (err) {
     const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
@@ -266,13 +305,24 @@ grantBtn.addEventListener('click', async () => {
   setupHint.hidden = true;
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    for (const track of stream.getTracks()) track.stop();
-    log.info('Permission granted in popup; refreshing devices');
-    await render();
+    // One-time user gesture unlock for the entire extension origin
+    await unlockDeviceAccess();
+    log.info('Permission granted in popup; marking extension device access ready');
+
+    await send({ type: 'MARK_DEVICE_ACCESS_READY', target: 'background' });
+    const state = await fetchState(true);
+
+    if (!(await isDeviceAccessReady(state)) && state.labelsLikelyLocked) {
+      setupHint.hidden = false;
+      setupHint.textContent =
+        'Access was granted, but device labels are still unavailable. Try again or reload the extension.';
+      return;
+    }
+
+    await showRouteUi();
   } catch (err) {
     const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-    log.warn('Popup getUserMedia failed; opening permission page:', detail);
+    log.warn('Popup unlock failed; opening permission page:', detail);
     await send({ type: 'OPEN_PERMISSION_PAGE', target: 'background' });
     setupHint.hidden = false;
     setupHint.textContent =
@@ -287,5 +337,5 @@ void render().catch((err) => {
   log.error('Popup init failed:', detail);
   showView('setup');
   setupHint.hidden = false;
-  setupHint.textContent = "Couldn't load device list. Try Grant Permission again.";
+  setupHint.textContent = "Couldn't load device list. Try Allow again.";
 });

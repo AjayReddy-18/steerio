@@ -4,6 +4,11 @@ import { findDevice, deviceStillAvailable } from '../devices/enumerate.js';
 import { log } from '../shared/logger.js';
 import { isMessage, type ExtensionMessage } from '../shared/messages.js';
 import {
+  clearDeviceAccessReady,
+  loadDeviceAccessReady,
+  setDeviceAccessReady,
+} from '../storage/device-access.js';
+import {
   clearRoutingPreference,
   loadRoutingPreferences,
   preferredDeviceForUrl,
@@ -17,12 +22,14 @@ import { domainFromUrl } from '../types/index.js';
 const sessionViews = new Map<number, TabAudioSessionView>();
 let cachedDevices: AudioDevice[] = [];
 let labelsLikelyLocked = true;
+/** Extension-level UX flag (chrome.storage); browser labels remain source of truth */
+let deviceAccessReady = false;
 let prefs: RoutingPreferences = {};
 
 async function init(): Promise<void> {
   prefs = await loadRoutingPreferences();
-  log.info('Service worker started');
-  log.info('AudioContext.setSinkId supported (page contexts): check offscreen/test page — SW has no AudioContext');
+  deviceAccessReady = await loadDeviceAccessReady();
+  log.info('Service worker started', { deviceAccessReady });
 }
 
 void init();
@@ -32,9 +39,49 @@ async function sendToOffscreen(message: ExtensionMessage): Promise<unknown> {
   return chrome.runtime.sendMessage(message);
 }
 
+async function applyDeviceEnumeration(response: {
+  devices?: AudioDevice[];
+  labelsLikelyLocked?: boolean;
+  error?: string;
+}): Promise<{
+  devices: AudioDevice[];
+  labelsLikelyLocked: boolean;
+  deviceAccessReady: boolean;
+  error?: string;
+}> {
+  if (response?.error) {
+    throw new Error(response.error);
+  }
+
+  cachedDevices = response.devices ?? [];
+  labelsLikelyLocked = Boolean(response.labelsLikelyLocked);
+
+  if (!labelsLikelyLocked && cachedDevices.some((d) => !d.labelUnavailable)) {
+    deviceAccessReady = true;
+    await setDeviceAccessReady(true);
+  } else if (labelsLikelyLocked && deviceAccessReady) {
+    // Stored UX flag is stale — real browser permission/labels no longer available
+    log.warn('deviceAccessReady was true but labels are locked; clearing stored flag');
+    deviceAccessReady = false;
+    await clearDeviceAccessReady();
+  }
+
+  log.info('Cached devices', cachedDevices.length, {
+    labelsLikelyLocked,
+    deviceAccessReady,
+  });
+
+  return {
+    devices: cachedDevices,
+    labelsLikelyLocked,
+    deviceAccessReady,
+  };
+}
+
 async function refreshDevicesFromOffscreen(): Promise<{
   devices: AudioDevice[];
   labelsLikelyLocked: boolean;
+  deviceAccessReady: boolean;
   error?: string;
 }> {
   try {
@@ -42,19 +89,31 @@ async function refreshDevicesFromOffscreen(): Promise<{
       type: 'ENUMERATE_DEVICES',
       target: 'offscreen',
     })) as { devices?: AudioDevice[]; labelsLikelyLocked?: boolean; error?: string };
-
-    if (response?.error) {
-      throw new Error(response.error);
-    }
-
-    cachedDevices = response.devices ?? [];
-    labelsLikelyLocked = Boolean(response.labelsLikelyLocked);
-    log.info('Cached devices', cachedDevices.length, 'labelsLikelyLocked=', labelsLikelyLocked);
-    return { devices: cachedDevices, labelsLikelyLocked };
+    return await applyDeviceEnumeration(response);
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     log.error('Device refresh failed', error);
-    return { devices: cachedDevices, labelsLikelyLocked, error };
+    return { devices: cachedDevices, labelsLikelyLocked, deviceAccessReady, error };
+  }
+}
+
+/** After user grants in popup: unlock offscreen context once and refresh device list */
+async function ensureDeviceAccessFromOffscreen(): Promise<{
+  devices: AudioDevice[];
+  labelsLikelyLocked: boolean;
+  deviceAccessReady: boolean;
+  error?: string;
+}> {
+  try {
+    const response = (await sendToOffscreen({
+      type: 'ENSURE_DEVICE_ACCESS',
+      target: 'offscreen',
+    })) as { devices?: AudioDevice[]; labelsLikelyLocked?: boolean; error?: string };
+    return await applyDeviceEnumeration(response);
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    log.error('ENSURE_DEVICE_ACCESS failed', error);
+    return { devices: cachedDevices, labelsLikelyLocked, deviceAccessReady, error };
   }
 }
 
@@ -65,8 +124,9 @@ function buildState() {
     devices: cachedDevices,
     sessions: [...sessionViews.values()],
     prefs,
-    setSinkIdSupported: true, // actual check happens in page contexts
+    setSinkIdSupported: true,
     labelsLikelyLocked,
+    deviceAccessReady,
   };
 }
 
@@ -268,6 +328,12 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
           break;
         case 'DEVICE_CHANGE':
           cachedDevices = message.devices;
+          labelsLikelyLocked =
+            cachedDevices.length > 0 && cachedDevices.every((d) => d.labelUnavailable);
+          if (!labelsLikelyLocked && cachedDevices.some((d) => !d.labelUnavailable)) {
+            deviceAccessReady = true;
+            await setDeviceAccessReady(true);
+          }
           for (const session of sessionViews.values()) {
             if (!deviceStillAvailable(cachedDevices, session.outputDeviceId)) {
               sessionViews.set(session.tabId, {
@@ -281,7 +347,7 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
           sendResponse({ ok: true });
           break;
         case 'GET_STATE': {
-          if (cachedDevices.length === 0) {
+          if (cachedDevices.length === 0 || labelsLikelyLocked) {
             await refreshDevicesFromOffscreen();
           }
           sendResponse(buildState());
@@ -290,6 +356,19 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
         case 'REFRESH_DEVICES': {
           const result = await refreshDevicesFromOffscreen();
           sendResponse({ ...buildState(), ...result });
+          break;
+        }
+        case 'ENSURE_DEVICE_ACCESS': {
+          const result = await ensureDeviceAccessFromOffscreen();
+          sendResponse({ ...buildState(), ...result });
+          break;
+        }
+        case 'MARK_DEVICE_ACCESS_READY': {
+          deviceAccessReady = true;
+          await setDeviceAccessReady(true);
+          // Unlock offscreen so subsequent tab popups see labeled devices without re-prompting
+          const result = await ensureDeviceAccessFromOffscreen();
+          sendResponse({ ...buildState(), ...result, ok: true });
           break;
         }
         case 'CAPTURE_TAB': {
@@ -339,6 +418,7 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
 chrome.runtime.onStartup.addListener(() => {
   void (async () => {
     prefs = await loadRoutingPreferences();
+    deviceAccessReady = await loadDeviceAccessReady();
     try {
       const response = (await sendToOffscreen({ type: 'GET_SESSIONS', target: 'offscreen' })) as {
         sessions?: TabAudioSessionView[];
@@ -350,5 +430,12 @@ chrome.runtime.onStartup.addListener(() => {
     } catch (err) {
       log.warn('Could not sync sessions on startup', err);
     }
+  })();
+});
+
+chrome.runtime.onInstalled.addListener(() => {
+  void (async () => {
+    deviceAccessReady = await loadDeviceAccessReady();
+    log.info('Extension installed/updated', { deviceAccessReady });
   })();
 });
