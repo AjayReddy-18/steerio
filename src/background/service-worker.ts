@@ -395,7 +395,27 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
           break;
         }
         case 'OPEN_PERMISSION_PAGE': {
-          await chrome.tabs.create({ url: chrome.runtime.getURL('permission.html') });
+          const url = chrome.runtime.getURL('permission.html?auto=1');
+          // Small focused window so Chrome’s permission prompt is visible; page auto-requests.
+          await chrome.windows.create({
+            url,
+            type: 'popup',
+            width: 420,
+            height: 260,
+            focused: true,
+          });
+          sendResponse({ ok: true });
+          break;
+        }
+        case 'PERMISSION_FLOW_RESULT': {
+          if (message.ok) {
+            deviceAccessReady = true;
+            await setDeviceAccessReady(true);
+            await ensureDeviceAccessFromOffscreen();
+            log.info('Permission flow succeeded (helper)');
+          } else {
+            log.warn('Permission flow failed (helper):', message.error);
+          }
           sendResponse({ ok: true });
           break;
         }

@@ -39,6 +39,36 @@ export async function unlockDeviceAccess(): Promise<void> {
   log.info('Device access unlock complete (mic track stopped)');
 }
 
+/**
+ * Output-only unlock via Audio Output Devices API (Chrome 110+).
+ *
+ * Investigation notes (kept for maintainers):
+ * - Requires a user gesture; can work from the popup click handler.
+ * - Exposes the *selected* output for setSinkId / enumerateDevices in this context.
+ * - Does NOT reliably unlock labels for *all* outputs the way mic permission does.
+ * - Offscreen still needs origin-level access for setSinkId on arbitrary devices.
+ * - Therefore: try this for a gesture-friendly path, but prefer getUserMedia when
+ *   we need a full labeled device list for the dropdown.
+ */
+export async function trySelectAudioOutput(): Promise<MediaDeviceInfo | null> {
+  if (typeof navigator.mediaDevices?.selectAudioOutput !== 'function') {
+    log.info('selectAudioOutput() not available in this context');
+    return null;
+  }
+  try {
+    const device = await navigator.mediaDevices.selectAudioOutput();
+    log.info('selectAudioOutput chose', {
+      deviceId: device.deviceId,
+      label: device.label || '(empty)',
+    });
+    return device;
+  } catch (err) {
+    const error = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    log.warn('selectAudioOutput failed:', error);
+    return null;
+  }
+}
+
 export function devicesHaveUsableLabels(devices: AudioDevice[]): boolean {
   return devices.some((d) => !d.labelUnavailable);
 }
@@ -46,7 +76,6 @@ export function devicesHaveUsableLabels(devices: AudioDevice[]): boolean {
 /**
  * Ensure this document can see labeled audiooutput devices.
  * If labels are locked, attempt a silent unlock (works when origin permission already granted).
- * Does not invent success — returns locked=true if unlock is not possible here.
  */
 export async function ensureLabeledDevices(): Promise<{
   devices: AudioDevice[];
@@ -65,8 +94,6 @@ export async function ensureLabeledDevices(): Promise<{
   const mic = await queryMicrophonePermission();
   log.info('Labels locked or empty; mic permission state:', mic);
 
-  // Only attempt getUserMedia when permission is already granted (or unknown — may prompt in popup only).
-  // Offscreen callers should pass only when mic === 'granted' to avoid useless NotAllowedError noise.
   if (mic === 'denied') {
     return {
       devices: result.devices,

@@ -53,8 +53,9 @@ export type ExtensionMessage =
   | { type: 'SESSIONS'; target: 'background'; sessions: TabAudioSessionView[] }
   | { type: 'SAVE_PREF'; target: 'background'; domain: string; outputDeviceId: string }
   | { type: 'CLEAR_PREF'; target: 'background'; domain: string }
-  | { type: 'OPEN_PERMISSION_PAGE'; target: 'background' }
+  | { type: 'OPEN_PERMISSION_PAGE'; target: 'background'; auto?: boolean }
   | { type: 'OPEN_SINK_TEST'; target: 'background' }
+  | { type: 'PERMISSION_FLOW_RESULT'; target: 'background'; ok: boolean; error?: string }
   | { type: 'DEVICE_CHANGE'; target: 'background'; devices: AudioDevice[] }
   | { type: 'PING'; target: 'offscreen' | 'background' }
   | { type: 'PONG'; target: 'background' | 'offscreen' | 'popup' };

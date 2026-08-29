@@ -4,6 +4,7 @@ import { deviceStillAvailable } from '../devices/enumerate.js';
 import {
   devicesHaveUsableLabels,
   queryMicrophonePermission,
+  trySelectAudioOutput,
   unlockDeviceAccess,
 } from '../devices/access.js';
 import { log } from '../shared/logger.js';
@@ -303,34 +304,139 @@ deviceSelect.addEventListener('change', () => {
 grantBtn.addEventListener('click', async () => {
   grantBtn.disabled = true;
   setupHint.hidden = true;
+  setupHint.textContent = '';
 
   try {
-    // One-time user gesture unlock for the entire extension origin
-    await unlockDeviceAccess();
-    log.info('Permission granted in popup; marking extension device access ready');
+    // 1) Best case: popup can show Chrome’s prompt (one click → prompt → ready)
+    try {
+      await unlockDeviceAccess();
+      log.info('Device access granted directly from popup');
+      await send({ type: 'MARK_DEVICE_ACCESS_READY', target: 'background' });
+      await fetchState(true);
+      await showRouteUi();
+      return;
+    } catch (popupErr) {
+      log.warn(
+        'Popup getUserMedia failed (expected on some Chrome builds):',
+        popupErr instanceof Error ? popupErr.message : String(popupErr),
+      );
+    }
 
-    await send({ type: 'MARK_DEVICE_ACCESS_READY', target: 'background' });
-    const state = await fetchState(true);
+    // 2) Output-only path (gesture-friendly). May only unlock the chosen device —
+    //    still attempt; if labels appear, we can proceed without mic.
+    const selected = await trySelectAudioOutput();
+    if (selected) {
+      await send({ type: 'MARK_DEVICE_ACCESS_READY', target: 'background' });
+      const state = await fetchState(true);
+      if (await isDeviceAccessReady(state) || devicesHaveUsableLabels(state.devices)) {
+        await showRouteUi();
+        return;
+      }
+      // Fall through — still need fuller unlock via helper getUserMedia
+      log.info('selectAudioOutput returned a device but labels still insufficient; opening auto helper');
+    }
 
-    if (!(await isDeviceAccessReady(state)) && state.labelsLikelyLocked) {
+    // 3) Chrome rejected prompting in the popup — open a normal extension page that
+    //    auto-starts getUserMedia (no second button). Prefer window.open so we can
+    //    also invoke getUserMedia on the child while this click’s user gesture is alive.
+    const helperUrl = chrome.runtime.getURL('permission.html?auto=1');
+    const helper = window.open(helperUrl, 'tar-device-access', 'popup=yes,width=420,height=260');
+
+    if (helper) {
       setupHint.hidden = false;
-      setupHint.textContent =
-        'Access was granted, but device labels are still unavailable. Try again or reload the extension.';
+      setupHint.textContent = 'Waiting for Chrome’s permission prompt…';
+
+      const grantedViaOpener = await tryUnlockViaOpenedHelper(helper);
+      if (grantedViaOpener) {
+        await send({ type: 'MARK_DEVICE_ACCESS_READY', target: 'background' });
+        try {
+          helper.close();
+        } catch {
+          // ignore
+        }
+        await fetchState(true);
+        await showRouteUi();
+        return;
+      }
+
+      // Helper page’s own auto script may still succeed — wait briefly for result
+      const ok = await waitForPermissionFlowResult(15000);
+      if (ok) {
+        await fetchState(true);
+        await showRouteUi();
+        return;
+      }
+
+      setupHint.textContent = 'Finish the Chrome prompt if it’s open, then open Tab Audio Router again.';
       return;
     }
 
-    await showRouteUi();
+    // 4) Popup blocked window.open — ask the service worker to open an auto helper window
+    await send({ type: 'OPEN_PERMISSION_PAGE', target: 'background', auto: true });
+    setupHint.hidden = false;
+    setupHint.textContent = 'Complete the Chrome permission prompt, then open Tab Audio Router again.';
   } catch (err) {
     const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-    log.warn('Popup unlock failed; opening permission page:', detail);
-    await send({ type: 'OPEN_PERMISSION_PAGE', target: 'background' });
+    log.error('Allow flow failed:', detail);
     setupHint.hidden = false;
-    setupHint.textContent =
-      'Finish allowing access in the tab that opened, then open this extension again.';
+    setupHint.textContent = 'Couldn’t request access. Try Allow again.';
   } finally {
     grantBtn.disabled = false;
   }
 });
+
+/**
+ * While the Allow click’s user activation may still be valid, call getUserMedia
+ * on the opened helper window (same extension origin).
+ */
+async function tryUnlockViaOpenedHelper(helper: Window): Promise<boolean> {
+  const deadline = Date.now() + 1200;
+  while (Date.now() < deadline) {
+    try {
+      if (helper.closed) return false;
+      const media = helper.navigator?.mediaDevices;
+      if (media?.getUserMedia) {
+        const stream = await media.getUserMedia({ audio: true });
+        for (const track of stream.getTracks()) track.stop();
+        log.info('Unlocked via opener→helper getUserMedia');
+        return true;
+      }
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      // NotAllowedError here usually means gesture expired or prompt dismissed
+      log.warn('Opener→helper getUserMedia failed:', err instanceof Error ? err.message : String(err));
+      if (name === 'NotAllowedError' || name === 'SecurityError') {
+        return false;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  return false;
+}
+
+function waitForPermissionFlowResult(timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      chrome.runtime.onMessage.removeListener(listener);
+      resolve(false);
+    }, timeoutMs);
+
+    function listener(message: unknown): void {
+      if (
+        !message ||
+        typeof message !== 'object' ||
+        (message as { type?: string }).type !== 'PERMISSION_FLOW_RESULT'
+      ) {
+        return;
+      }
+      window.clearTimeout(timer);
+      chrome.runtime.onMessage.removeListener(listener);
+      resolve(Boolean((message as { ok?: boolean }).ok));
+    }
+
+    chrome.runtime.onMessage.addListener(listener);
+  });
+}
 
 void render().catch((err) => {
   const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
