@@ -19,7 +19,17 @@ All of those can play at the same time, each on a different device.
 
 ---
 
-## Install (unpacked)
+## Install from GitHub Releases
+
+1. Download the latest `steerio-v*.zip` from [GitHub Releases](https://github.com/AjayReddy-18/steerio/releases/latest).
+2. Extract the ZIP. It contains the extension files directly, including `manifest.json`.
+3. Open `chrome://extensions` in Chrome.
+4. Enable **Developer mode**, click **Load unpacked**, and select the extracted folder.
+5. Pin **steerio**.
+
+Chrome does not install an extension ZIP by uploading it on the extensions page; extract it first, then load the folder. The extension stays installed from that folder, so keep it in place.
+
+## Install from source (developers)
 
 ```bash
 npm install
@@ -34,6 +44,17 @@ npm run build
 5. Pin **steerio**
 
 After code changes: `npm run build`, then **Reload** the extension.
+
+## Publish a release
+
+The GitHub Actions workflow creates a ZIP and attaches it to a GitHub Release whenever a `v*` tag is pushed. Before publishing, update the version in `manifest.json` and commit the change. Then create and push a matching version tag, for example:
+
+```bash
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+Once the workflow finishes, the ZIP will be available from the repository’s **Releases** page. Make the GitHub repository public if the downloads should be available to everyone.
 
 ---
 
